@@ -18,6 +18,7 @@ import (
 
 func (s *Server) registerTools() {
 	s.registerReadTools()
+	s.registerScanTools()
 	s.registerRedteamTools()
 	s.registerRemediateTools()
 }
@@ -472,11 +473,12 @@ func (s *Server) registerRedteamTools() {
 		ReadOnly: false,
 		Tool: Tool{
 			Name:        "redteam.start_rf_check",
-			Description: "Start a bounded, human-gated RF verification scoped strictly to one non-PMF-required BSSID from a saved Wi-Fi scan (Linux only, requires --allow-destructive).",
+			Description: "Start a bounded, human-gated RF verification scoped strictly to one non-PMF-required BSSID from a saved Wi-Fi scan (Linux only, requires --allow-destructive). After human approval it transmits real 802.11 deauth frames when the server was started with --rf-iface; otherwise it dry-runs. When the server manages monitor mode, one approved check switches the radio to monitor on the AP's channel, transmits, then restores normal Wi-Fi automatically. Stop any time with redteam.stop_rf_check.",
 			InputSchema: objSchema(map[string]any{
 				"scan_id":          intProp("Saved Wi-Fi scan ID."),
 				"bssid":            strProp("Target AP BSSID present in the saved Wi-Fi scan."),
 				"duration_seconds": intProp("Bounded duration in seconds (1 to 60)."),
+				"client":           strProp("Optional client MAC to deauth; omit to broadcast to every client on the AP."),
 				"approval_id":      strProp("Single-use human approval ID."),
 			}, "scan_id", "bssid", "duration_seconds"),
 		},
@@ -566,7 +568,7 @@ func (s *Server) registerRemediateTools() {
 		ReadOnly: false,
 		Tool: Tool{
 			Name:        "remediate.apply_plan",
-			Description: "Apply a proposed remediation plan after human approval (requires --allow-apply or --allow-destructive).",
+			Description: "Apply a proposed remediation plan after human approval (requires --allow-apply or --allow-destructive). Once approved, each action's command runs on the local host in order, stopping at the first failure; without either flag it dry-runs.",
 			InputSchema: objSchema(map[string]any{
 				"plan_id":     strProp("Remediation plan ID from remediate.propose_plan."),
 				"approval_id": strProp("Single-use approval ID after human approval."),

@@ -38,6 +38,9 @@ type Config struct {
 	Approve   *approve.Service
 	Redteam   *redteam.Service
 	Remediate *remediate.Service
+	// Scanner runs and saves scans for the scan.* tools. Nil leaves those
+	// tools unregistered, so the server can only read scans a human started.
+	Scanner Scanner
 }
 
 // Tool describes one MCP tool returned by tools/list.
@@ -94,6 +97,7 @@ type Server struct {
 	approve   *approve.Service
 	redteam   *redteam.Service
 	remediate *remediate.Service
+	scanner   Scanner
 
 	tools  []toolDef
 	byName map[string]toolDef
@@ -114,6 +118,7 @@ func New(cfg Config) *Server {
 		approve:   cfg.Approve,
 		redteam:   cfg.Redteam,
 		remediate: cfg.Remediate,
+		scanner:   cfg.Scanner,
 		byName:    map[string]toolDef{},
 		sessions:  map[string]chan []byte{},
 	}

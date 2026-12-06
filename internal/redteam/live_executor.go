@@ -1,3 +1,5 @@
+// Live, allowlisted protocol-level verification steps for approved findings.
+
 package redteam
 
 import (

@@ -1,3 +1,5 @@
+// Tests for the live, allowlisted protocol-level step executor.
+
 package redteam
 
 import (

@@ -112,6 +112,9 @@ type RFExecution struct {
 	ScanID      int64
 	AccessPoint model.AccessPoint
 	Duration    time.Duration
+	// Client is the MAC of one client to deauth. Empty is a broadcast that
+	// knocks off every client on the AP.
+	Client string
 }
 
 // RFResult summarizes a bounded RF verification run.
@@ -742,8 +745,11 @@ type RFRequest struct {
 	ScanID          int64  `json:"scan_id"`
 	BSSID           string `json:"bssid"`
 	DurationSeconds int    `json:"duration_seconds"`
-	RequestedBy     string `json:"requested_by,omitempty"`
-	ApprovalID      string `json:"approval_id,omitempty"`
+	// Client, when set, targets one client MAC instead of broadcasting the
+	// deauth to every client on the AP.
+	Client      string `json:"client,omitempty"`
+	RequestedBy string `json:"requested_by,omitempty"`
+	ApprovalID  string `json:"approval_id,omitempty"`
 }
 
 // RFOutcome returns either a pending approval or the RF attempt result.
@@ -766,9 +772,9 @@ func (s *Service) StartRFCheck(ctx context.Context, req RFRequest) (RFOutcome, e
 		ScanID:        req.ScanID,
 		Action:        "redteam.start_rf_check",
 		Target:        req.BSSID,
-		Args:          map[string]any{"bssid": req.BSSID, "duration_seconds": req.DurationSeconds, "rf": true},
+		Args:          map[string]any{"bssid": req.BSSID, "duration_seconds": req.DurationSeconds, "client": req.Client, "rf": true},
 		DeclaredTier:  model.TierSustainedRF,
-		Reversibility: fmt.Sprintf("bounded RF check (%ds max, stoppable immediately)", req.DurationSeconds),
+		Reversibility: fmt.Sprintf("bounded RF check (%ds max, stoppable immediately); briefly switches the Wi-Fi radio into monitor mode via airmon-ng and restores managed mode automatically on teardown, so host Wi-Fi drops for the run and comes back on its own", req.DurationSeconds),
 		RequestedBy:   req.RequestedBy,
 		ApprovalID:    req.ApprovalID,
 		RF:            true,
@@ -805,6 +811,7 @@ func (s *Service) StartRFCheck(ctx context.Context, req RFRequest) (RFOutcome, e
 		ScanID:      req.ScanID,
 		AccessPoint: *dec.MatchedAP,
 		Duration:    dur,
+		Client:      req.Client,
 	})
 	finished := s.now()
 
