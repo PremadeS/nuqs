@@ -20,3 +20,7 @@
 
 # Docs tools installed by scripts/docs.sh
 /.venv/
+
+# Local runtime data dir (DB, auth, sessions) — never commit
+tmp-nuqs-data/
+/nuqs-data/
