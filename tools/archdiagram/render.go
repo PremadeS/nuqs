@@ -111,7 +111,7 @@ var layers = []Layer{
 	{"Programs", []string{"cmd/*"}},
 	{"Interfaces", []string{"internal/cli", "internal/web", "internal/api", "internal/output", "internal/mcp"}},
 	{"Services", []string{"internal/tools", "internal/auth", "internal/approve", "internal/redteam", "internal/remediate"}},
-	{"Scanning", []string{"internal/diff", "internal/engine", "internal/nmap", "internal/progress", "internal/store", "internal/target", "internal/webscan", "internal/wifi"}},
+	{"Scanning", []string{"internal/deauth", "internal/diff", "internal/engine", "internal/nmap", "internal/progress", "internal/store", "internal/target", "internal/webscan", "internal/wifi"}},
 	{"Checks", []string{"checks", "checks/*", "internal/advisory", "internal/hostinfo", "internal/sshprobe"}},
 	{"Foundation", []string{"internal/model", "internal/check", "internal/version"}},
 }
