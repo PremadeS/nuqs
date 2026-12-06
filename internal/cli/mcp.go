@@ -26,6 +26,8 @@ func (a *App) mcpCmd(ctx context.Context, args []string) int {
 	allowApply := fs.Bool("allow-apply", false, "permit human-gated defensive remediation apply steps")
 	requireActiveApproval := fs.Bool("require-active-approval", false, "also require human approval before non-destructive active checks")
 	approvalWait := fs.Duration("approval-wait", 10*time.Minute, "block gated tool calls up to this long waiting for human approval or denial (0 disables blocking)")
+	rfIface := fs.String("rf-iface", os.Getenv("NUQS_RF_IFACE"), "Wi-Fi interface for live RF/deauth (e.g. wlan0); without it an approved RF check only dry-runs")
+	rfManageMonitor := fs.Bool("rf-manage-monitor", true, "switch --rf-iface into monitor mode for each approved RF check and restore managed mode after; set false if the interface is already a dedicated monitor interface")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Stderr, "Usage: nuqs mcp [flags]")
 		fs.PrintDefaults()
@@ -58,16 +60,31 @@ func (a *App) mcpCmd(ctx context.Context, args []string) int {
 	}
 	ap := approve.New(st, policy)
 	rt := redteam.New(st, ap, a.Checks)
+	rm := remediate.New(st, ap, a.Checks)
+	// Behind --allow-destructive, approved gated steps execute for real instead
+	// of dry-running: live protocol-level steps always, and live RF/deauth when
+	// the operator also names a monitor-mode interface. Approval, scope, tier,
+	// PMF, duration, and audit gates in approve/redteam still apply to each run.
 	if *allowDestructive {
 		rt.StepExec = redteam.NewLiveStepExecutor()
+		if *rfIface != "" {
+			rt.RFExec = redteam.NewLiveRFExecutor(*rfIface, *rfManageMonitor, a.DeauthRunner)
+		} else {
+			fmt.Fprintln(a.Stderr, "note: --rf-iface not set, so an approved RF/deauth check will only dry-run (no frames transmitted).")
+		}
 	}
-	rm := remediate.New(st, ap, a.Checks)
+	// Behind --allow-apply or --allow-destructive, an approved remediation plan
+	// runs its commands on the local host instead of dry-running.
+	if *allowApply || *allowDestructive {
+		rm.Applier = remediate.NewLiveApplier()
+	}
 	srv := mcp.New(mcp.Config{
 		Version:   a.Version,
 		Store:     st,
 		Approve:   ap,
 		Redteam:   rt,
 		Remediate: rm,
+		Scanner:   a.newMCPScanner(st),
 	})
 
 	if *httpAddr != "" {

@@ -73,7 +73,9 @@ func classifyName(a string) model.ActionTier {
 		"remediate.propose_plan":
 		return model.TierRead
 
-	case "redteam.submit_plan",
+	case "scan.start",
+		"scan.wifi",
+		"redteam.submit_plan",
 		"redteam.verify_finding",
 		"redteam.record_verdict",
 		"redteam.run_web_tests",
