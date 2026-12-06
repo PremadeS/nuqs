@@ -1,0 +1,77 @@
+<!-- Pen-test verification report view for one scan: verdicts, attempts, evidence, and remediations. -->
+{{define "actions"}}{{with .Data}}<a class="button" href="/scans/{{.ScanID}}">Back to scan</a><a class="button" href="/scans/{{.ScanID}}/report/verification.html" download>Export HTML</a><a class="button primary" href="/scans/{{.ScanID}}/report/verification.json" download>Export JSON</a>{{end}}{{end}}
+{{define "content"}}{{with .Data}}
+<section class="page">
+  <div class="pageHead">
+    <h1>Verification report · {{.ScanName}}</h1>
+    <p>Attempts, captured evidence, exploitability verdicts, and defensive verify-after results for scan #{{.ScanID}}.</p>
+  </div>
+
+  <h2 class="groupTitle">Exploitability verdicts ({{len .Verdicts}})</h2>
+  <div class="tableCard">
+    {{if .Verdicts}}
+    <table class="list">
+      <thead><tr><th>Finding</th><th>Verdict</th><th>Severity</th><th>Confidence</th><th class="wide">Reason &amp; evidence</th></tr></thead>
+      <tbody>{{range .Verdicts}}<tr>
+        <td class="mono small">{{.FindingID}}</td>
+        <td><span class="badge {{if eq .Verdict "confirmed"}}critical{{else if eq .Verdict "exposed"}}medium{{else}}info{{end}}">{{.Verdict.Label}}</span></td>
+        <td class="small">{{.OriginalSeverity}} → <strong>{{.AdjustedSeverity}}</strong></td>
+        <td class="small">{{.Confidence}}</td>
+        <td class="small">{{.Reason}}{{if .EvidenceSummary}}<div class="mono subtle">{{.EvidenceSummary}}</div>{{end}}</td>
+      </tr>{{end}}</tbody>
+    </table>
+    {{else}}<p class="emptyRow">No verification verdicts recorded for this scan yet. Connect an MCP agent with <span class="mono">nuqs mcp</span> to verify findings.</p>{{end}}
+  </div>
+
+  <h2 class="groupTitle">Attempts &amp; evidence ({{len .Attempts}})</h2>
+  {{if .Attempts}}
+  <div class="fixCards">
+    {{range .Attempts}}
+    <article class="card">
+      <div class="tlHead">
+        <div>
+          <h3><span class="mono">{{.ID}}</span> · {{.Kind}} · {{.Technique}}</h3>
+          <p class="small subtle">Target <span class="mono">{{.Target}}</span>{{if .ApprovalID}} · Approval <span class="mono">{{.ApprovalID}}</span>{{end}} · {{clock .CreatedAt}}</p>
+        </div>
+        <span class="badge info">{{.Status}}</span>
+      </div>
+      {{if .Summary}}<p>{{.Summary}}</p>{{end}}
+      {{if .Steps}}
+      <div class="tableCard">
+        <table class="list">
+          <thead><tr><th>#</th><th>Action</th><th>Tier</th><th>Outcome</th><th class="wide">Response</th></tr></thead>
+          <tbody>{{range .Steps}}<tr>
+            <td>{{.Seq}}</td>
+            <td class="mono small">{{.Action}}</td>
+            <td class="mono small">{{.Tier}}</td>
+            <td class="small">{{.Outcome}}</td>
+            <td class="mono small">{{.Response}}</td>
+          </tr>{{end}}</tbody>
+        </table>
+      </div>
+      {{end}}
+    </article>
+    {{end}}
+  </div>
+  {{else}}<div class="tableCard"><p class="emptyRow">No verification attempts recorded yet.</p></div>{{end}}
+
+  <h2 class="groupTitle">Defensive remediation plans ({{len .Remediations}})</h2>
+  {{if .Remediations}}
+  <div class="fixCards">
+    {{range .Remediations}}
+    <article class="card">
+      <div class="tlHead">
+        <div>
+          <h3>{{.Title}}</h3>
+          <p class="small subtle">Plan <span class="mono">{{.ID}}</span> · Target <span class="mono">{{.Target}}</span>{{if .ApprovalID}} · Approval <span class="mono">{{.ApprovalID}}</span>{{end}}</p>
+        </div>
+        <span class="badge {{if .Verified}}low{{else}}medium{{end}}">{{.Status}}</span>
+      </div>
+      {{if .VerifyDetail}}<p><strong>Verify-after:</strong> {{.VerifyDetail}}</p>{{end}}
+      {{if .RollbackNotes}}<p class="small subtle"><strong>Rollback notes:</strong> {{.RollbackNotes}}</p>{{end}}
+    </article>
+    {{end}}
+  </div>
+  {{else}}<div class="tableCard"><p class="emptyRow">No defensive remediation plans proposed yet.</p></div>{{end}}
+</section>
+{{end}}{{end}}

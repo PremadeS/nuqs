@@ -121,6 +121,126 @@ var migrations = []string{
 		connected INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX access_points_run ON access_points (run_id);`,
+
+	// 7: MCP safety approvals, append-only audit log, verification attempts,
+	// verdicts, finding exploitability, and defensive remediation plans.
+	`ALTER TABLE findings ADD COLUMN exploitability TEXT NOT NULL DEFAULT '';
+	ALTER TABLE findings ADD COLUMN exploitability_reason TEXT NOT NULL DEFAULT '';
+
+	CREATE TABLE approvals (
+		id              TEXT    PRIMARY KEY,
+		scan_id         INTEGER NOT NULL DEFAULT 0,
+		finding_id      TEXT    NOT NULL DEFAULT '',
+		plan_id         TEXT    NOT NULL DEFAULT '',
+		action          TEXT    NOT NULL,
+		target          TEXT    NOT NULL DEFAULT '',
+		args            TEXT    NOT NULL DEFAULT '{}',
+		declared_tier   TEXT    NOT NULL,
+		classified_tier TEXT    NOT NULL,
+		effective_tier  TEXT    NOT NULL,
+		reversibility   TEXT    NOT NULL DEFAULT '',
+		status          TEXT    NOT NULL,
+		requested_by    TEXT    NOT NULL DEFAULT '',
+		decided_by      TEXT    NOT NULL DEFAULT '',
+		reason          TEXT    NOT NULL DEFAULT '',
+		created_at      INTEGER NOT NULL,
+		decided_at      INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX approvals_status ON approvals (status, created_at DESC);
+	CREATE INDEX approvals_scan ON approvals (scan_id);
+
+	CREATE TABLE audit_log (
+		id             INTEGER PRIMARY KEY AUTOINCREMENT,
+		timestamp      INTEGER NOT NULL,
+		actor          TEXT    NOT NULL,
+		tool           TEXT    NOT NULL,
+		target         TEXT    NOT NULL DEFAULT '',
+		args           TEXT    NOT NULL DEFAULT '',
+		declared_tier  TEXT    NOT NULL DEFAULT '',
+		effective_tier TEXT    NOT NULL,
+		approval_id    TEXT    NOT NULL DEFAULT '',
+		scope_ok       INTEGER NOT NULL DEFAULT 0,
+		outcome        TEXT    NOT NULL,
+		detail         TEXT    NOT NULL DEFAULT ''
+	);
+	CREATE INDEX audit_log_time ON audit_log (timestamp DESC);
+	CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log
+	BEGIN
+		SELECT RAISE(ABORT, 'audit_log is append-only');
+	END;
+	CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
+	BEGIN
+		SELECT RAISE(ABORT, 'audit_log is append-only');
+	END;
+
+	CREATE TABLE attempts (
+		id          TEXT    PRIMARY KEY,
+		scan_id     INTEGER NOT NULL REFERENCES runs ON DELETE CASCADE,
+		finding_id  TEXT    NOT NULL DEFAULT '',
+		plan_id     TEXT    NOT NULL DEFAULT '',
+		kind        TEXT    NOT NULL,
+		technique   TEXT    NOT NULL DEFAULT '',
+		target      TEXT    NOT NULL DEFAULT '',
+		status      TEXT    NOT NULL,
+		summary     TEXT    NOT NULL DEFAULT '',
+		approval_id TEXT    NOT NULL DEFAULT '',
+		created_at  INTEGER NOT NULL,
+		finished_at INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX attempts_scan ON attempts (scan_id, created_at DESC);
+	CREATE INDEX attempts_finding ON attempts (finding_id);
+
+	CREATE TABLE attempt_steps (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		attempt_id    TEXT    NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
+		seq           INTEGER NOT NULL,
+		action        TEXT    NOT NULL,
+		target        TEXT    NOT NULL DEFAULT '',
+		tier          TEXT    NOT NULL,
+		payload       TEXT    NOT NULL DEFAULT '',
+		response      TEXT    NOT NULL DEFAULT '',
+		outcome       TEXT    NOT NULL,
+		confidence    TEXT    NOT NULL DEFAULT '',
+		approval_id   TEXT    NOT NULL DEFAULT '',
+		evidence_json TEXT    NOT NULL DEFAULT '[]',
+		started_at    INTEGER NOT NULL,
+		finished_at   INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX attempt_steps_attempt ON attempt_steps (attempt_id, seq);
+
+	CREATE TABLE verdicts (
+		id                INTEGER PRIMARY KEY AUTOINCREMENT,
+		scan_id           INTEGER NOT NULL REFERENCES runs ON DELETE CASCADE,
+		finding_id        TEXT    NOT NULL,
+		attempt_id        TEXT    NOT NULL DEFAULT '',
+		verdict           TEXT    NOT NULL,
+		reason            TEXT    NOT NULL,
+		confidence        TEXT    NOT NULL,
+		original_severity INTEGER NOT NULL,
+		adjusted_severity INTEGER NOT NULL,
+		evidence_summary  TEXT    NOT NULL DEFAULT '',
+		recorded_at       INTEGER NOT NULL
+	);
+	CREATE INDEX verdicts_scan ON verdicts (scan_id, recorded_at DESC);
+	CREATE INDEX verdicts_finding ON verdicts (scan_id, finding_id);
+
+	CREATE TABLE remediations (
+		id             TEXT    PRIMARY KEY,
+		scan_id        INTEGER NOT NULL REFERENCES runs ON DELETE CASCADE,
+		finding_id     TEXT    NOT NULL DEFAULT '',
+		fix_group      TEXT    NOT NULL DEFAULT '',
+		title          TEXT    NOT NULL,
+		target         TEXT    NOT NULL DEFAULT '',
+		actions_json   TEXT    NOT NULL DEFAULT '[]',
+		rollback_notes TEXT    NOT NULL DEFAULT '',
+		status         TEXT    NOT NULL,
+		approval_id    TEXT    NOT NULL DEFAULT '',
+		verified       INTEGER NOT NULL DEFAULT 0,
+		verify_detail  TEXT    NOT NULL DEFAULT '',
+		created_at     INTEGER NOT NULL,
+		updated_at     INTEGER NOT NULL
+	);
+	CREATE INDEX remediations_scan ON remediations (scan_id, created_at DESC);`,
 }
 
 // migrate runs the migrations this database hasn't had yet, each in its own

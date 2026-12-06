@@ -49,7 +49,7 @@
           <div class="evidenceLines">{{range .EvidenceLines}}<p>{{.}}</p>{{end}}</div>
           {{if .ServiceDetail}}<small class="mono evidenceMeta">{{.ServiceDetail}}</small>{{end}}
         </td>
-        <td><span title="{{if eq .Confidence "confirmed"}}We saw this happen.{{else}}Worked out from the version number or the port, not seen directly.{{end}}">{{.Confidence}}</span></td>
+        <td><span title="{{if eq .Confidence "confirmed"}}We saw this happen.{{else}}Worked out from the version number or the port, not seen directly.{{end}}">{{.Confidence}}</span>{{if .Exploitability}} <span class="badge {{if eq .Exploitability "confirmed"}}critical{{else if eq .Exploitability "exposed"}}medium{{else}}info{{end}}" title="{{.ExploitabilityReason}}">{{.Exploitability.Label}}</span>{{end}}</td>
       </tr>{{end}}</tbody>
     </table>
   </div>

@@ -35,9 +35,10 @@ type Scan struct {
 // Item is one finding in the comparison.
 type Item struct {
 	model.Finding
-	FirstSeen time.Time `json:"first_seen,omitzero"` // the first saved scan that found it
-	LastSeen  time.Time `json:"last_seen,omitzero"`  // the last saved scan that found it
-	Reason    string    `json:"reason,omitempty"`    // why it's in Fixed or NotChecked
+	FirstSeen          time.Time         `json:"first_seen,omitzero"`           // the first saved scan that found it
+	LastSeen           time.Time         `json:"last_seen,omitzero"`            // the last saved scan that found it
+	Reason             string            `json:"reason,omitempty"`              // why it's in Fixed or NotChecked
+	PrevExploitability model.VerdictKind `json:"prev_exploitability,omitempty"` // previous scan's verdict if it changed
 }
 
 // Result is what changed between two scans. Each list is sorted worst first.
@@ -63,15 +64,19 @@ func Compare(old, new *engine.Report) Result {
 		// Empty lists rather than null in the JSON.
 		Added: []Item{}, Fixed: []Item{}, Open: []Item{}, NotChecked: []Item{},
 	}
-	before := map[string]bool{}
+	before := map[string]model.Finding{}
 	for _, f := range old.Findings {
-		before[f.ID] = true
+		before[f.ID] = f
 	}
 	now := map[string]bool{}
 	for _, f := range new.Findings {
 		now[f.ID] = true
-		if before[f.ID] {
-			res.Open = append(res.Open, Item{Finding: f})
+		if prev, ok := before[f.ID]; ok {
+			it := Item{Finding: f}
+			if prev.Exploitability != f.Exploitability {
+				it.PrevExploitability = prev.Exploitability
+			}
+			res.Open = append(res.Open, it)
 		} else {
 			res.Added = append(res.Added, Item{Finding: f})
 		}
