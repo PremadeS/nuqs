@@ -25,6 +25,7 @@ import (
 	"github.com/nuqs-org/nuqs/internal/approve"
 	"github.com/nuqs-org/nuqs/internal/auth"
 	"github.com/nuqs-org/nuqs/internal/check"
+	"github.com/nuqs-org/nuqs/internal/deauth"
 	"github.com/nuqs-org/nuqs/internal/diff"
 	"github.com/nuqs-org/nuqs/internal/engine"
 	"github.com/nuqs-org/nuqs/internal/hostinfo"
@@ -64,6 +65,9 @@ type App struct {
 	// WiFiScan lists the Wi-Fi networks this computer hears. Nil means the
 	// real iw or system_profiler. Tests replace it.
 	WiFiScan func(ctx context.Context) (wifi.Result, error)
+	// DeauthRunner runs the injection tool for "nuqs deauth". Nil means the
+	// real aireplay-ng. Tests replace it.
+	DeauthRunner deauth.Runner
 	// LookPath resolves the nmap binary for "nuqs serve". Nil defaults to exec.LookPath.
 	LookPath func(file string) (string, error)
 	// ListenAndServe starts the HTTP server for "nuqs serve". Nil defaults to net/http.
@@ -98,6 +102,7 @@ Usage:
   nuqs show --finding <id> [scan-id]   timeline of one finding across scans
   nuqs delete <id>                     delete a saved scan and its findings
   nuqs diff [--json] <old> [new]       what changed between two saved scans
+  nuqs deauth --iface <mon> --bssid <mac> --allow-destructive   prove a Wi-Fi network without PMF can be deauthed (networks you own only)
   nuqs update [--status] [--use feeds]  download known CVEs (NVD, CISA KEV, EPSS, distro advisories) and check old scans again
   nuqs rematch                         check the newest saved scans against the CVE data again, no scanning
   nuqs serve [flags]                   start the web UI and JSON API server
@@ -130,6 +135,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.delete(args[1:])
 	case "diff":
 		return a.diff(args[1:])
+	case "deauth":
+		return a.deauth(ctx, args[1:])
 	case "update":
 		return a.update(ctx, args[1:])
 	case "rematch":
