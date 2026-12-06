@@ -24,6 +24,7 @@ import (
 	"github.com/nuqs-org/nuqs/internal/check"
 	"github.com/nuqs-org/nuqs/internal/model"
 	"github.com/nuqs-org/nuqs/internal/store"
+	"github.com/nuqs-org/nuqs/internal/webscan"
 )
 
 // Default timeouts and caps for verification runs.
@@ -175,6 +176,7 @@ type Service struct {
 	Checks       func() []check.Check
 	StepExec     StepExecutor
 	RFExec       RFExecutor
+	WebRunner    webscan.Runner
 	CheckTimeout time.Duration
 	MaxRFSeconds int
 	Now          func() time.Time
@@ -278,6 +280,12 @@ type PlanOutcome struct {
 // persists the plan as an Attempt, and queues a plan-level human approval
 // whenever any step is destructive/RF or policy requires approval.
 func (s *Service) SubmitPlan(req PlanRequest) (PlanOutcome, error) {
+	return s.SubmitPlanContext(context.Background(), req)
+}
+
+// SubmitPlanContext is like SubmitPlan but propagates ctx to the approval gate
+// so callers can block waiting for human review.
+func (s *Service) SubmitPlanContext(ctx context.Context, req PlanRequest) (PlanOutcome, error) {
 	if req.ScanID <= 0 {
 		return PlanOutcome{}, errors.New("scan_id is required")
 	}
@@ -337,7 +345,7 @@ func (s *Service) SubmitPlan(req PlanRequest) (PlanOutcome, error) {
 	}
 
 	needsPlanReview := highest.Rank() >= model.TierDestructive.Rank()
-	dec, err := s.Approve.Authorize(approve.Request{
+	dec, err := s.Approve.AuthorizeContext(ctx, approve.Request{
 		ScanID:        req.ScanID,
 		FindingID:     req.FindingID,
 		PlanID:        planID,
@@ -423,7 +431,7 @@ func (s *Service) VerifyFinding(ctx context.Context, req VerifyRequest) (VerifyO
 	}
 
 	targetAddr := findingTarget(finding)
-	dec, err := s.Approve.Authorize(approve.Request{
+	dec, err := s.Approve.AuthorizeContext(ctx, approve.Request{
 		ScanID:        run.ID,
 		FindingID:     finding.ID,
 		Action:        "redteam.verify_finding",
@@ -647,7 +655,7 @@ func (s *Service) RunGatedStep(ctx context.Context, req StepRequest) (StepOutcom
 		return StepOutcome{}, errors.New("action is required")
 	}
 
-	dec, err := s.Approve.Authorize(approve.Request{
+	dec, err := s.Approve.AuthorizeContext(ctx, approve.Request{
 		ScanID:        req.ScanID,
 		FindingID:     req.FindingID,
 		PlanID:        req.PlanID,
@@ -762,7 +770,7 @@ func (s *Service) StartRFCheck(ctx context.Context, req RFRequest) (RFOutcome, e
 		return RFOutcome{}, fmt.Errorf("%w (got %d, max %d)", ErrInvalidRFDuration, req.DurationSeconds, s.maxRFSeconds())
 	}
 
-	dec, err := s.Approve.Authorize(approve.Request{
+	dec, err := s.Approve.AuthorizeContext(ctx, approve.Request{
 		ScanID:        req.ScanID,
 		Action:        "redteam.start_rf_check",
 		Target:        req.BSSID,

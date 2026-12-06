@@ -4,6 +4,8 @@
 package web
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -46,7 +48,7 @@ func (h *Handler) approvalService() *approve.Service {
 	return nil
 }
 
-func (h *Handler) approvalsPage(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) loadApprovalsData() approvalsData {
 	data := approvalsData{}
 	if ap := h.approvalService(); ap != nil {
 		pending, _ := ap.ListApprovals(model.ApprovalPending, 100)
@@ -60,12 +62,122 @@ func (h *Handler) approvalsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		data.Audit = audit
 	}
+	return data
+}
+
+func (h *Handler) approvalsPage(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "approvals.html", page{
 		Title:  "Approvals",
 		Nav:    "approvals",
 		Crumbs: []crumb{{Label: "Approvals"}},
-		Data:   data,
+		Data:   h.loadApprovalsData(),
 	})
+}
+
+func (h *Handler) approvalsPartial(w http.ResponseWriter, _ *http.Request) {
+	var buf bytes.Buffer
+	if err := h.parts.ExecuteTemplate(&buf, "approvals_body.html", h.loadApprovalsData()); err != nil {
+		http.Error(w, "template error", http.StatusInternalServerError)
+		return
+	}
+	writeHTML(w, buf.Bytes())
+}
+
+type approvalsSnapshot struct {
+	Pending int    `json:"pending"`
+	Sig     string `json:"sig"`
+}
+
+func (h *Handler) approvalsSnapshot(ap *approve.Service) approvalsSnapshot {
+	if ap == nil {
+		return approvalsSnapshot{}
+	}
+	pendingCount, _ := ap.PendingCount()
+	pending, _ := ap.ListApprovals(model.ApprovalPending, 1)
+	all, _ := ap.ListApprovals("", 1)
+	audit, _ := ap.ListAudit(1)
+
+	var pID, aID, aStatus string
+	var aDecided int64
+	var auditID int64
+	if len(pending) > 0 {
+		pID = pending[0].ID
+	}
+	if len(all) > 0 {
+		aID = all[0].ID
+		aStatus = string(all[0].Status)
+		if !all[0].DecidedAt.IsZero() {
+			aDecided = all[0].DecidedAt.UnixNano()
+		}
+	}
+	if len(audit) > 0 {
+		auditID = audit[0].ID
+	}
+	sig := fmt.Sprintf("%d|%s|%s|%s|%d|%d", pendingCount, pID, aID, aStatus, aDecided, auditID)
+	return approvalsSnapshot{Pending: pendingCount, Sig: sig}
+}
+
+// approvalsEvents streams live approval count and state changes over SSE so
+// the sidebar badge, page title, and Approvals tab update immediately when an
+// MCP client submits an approval request or an operator decides one.
+func (h *Handler) approvalsEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	ap := h.approvalService()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	send := func(snap approvalsSnapshot) {
+		b, err := json.Marshal(snap)
+		if err != nil {
+			return
+		}
+		fmt.Fprintf(w, "event: approvals\ndata: %s\n\n", b)
+		flusher.Flush()
+	}
+
+	last := h.approvalsSnapshot(ap)
+	send(last)
+
+	var notifyCh <-chan struct{}
+	if ap != nil {
+		var unsub func()
+		notifyCh, unsub = ap.Subscribe()
+		defer unsub()
+	}
+
+	poll := time.NewTicker(300 * time.Millisecond)
+	defer poll.Stop()
+	keepalive := time.NewTicker(25 * time.Second)
+	defer keepalive.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-notifyCh:
+			cur := h.approvalsSnapshot(ap)
+			if cur.Sig != last.Sig {
+				last = cur
+				send(cur)
+			}
+		case <-poll.C:
+			cur := h.approvalsSnapshot(ap)
+			if cur.Sig != last.Sig {
+				last = cur
+				send(cur)
+			}
+		case <-keepalive.C:
+			fmt.Fprint(w, ": keepalive\n\n")
+			flusher.Flush()
+		}
+	}
 }
 
 func (h *Handler) approveDecisionPost(allow bool) http.HandlerFunc {

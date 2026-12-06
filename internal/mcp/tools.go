@@ -14,6 +14,7 @@ import (
 	"github.com/nuqs-org/nuqs/internal/model"
 	"github.com/nuqs-org/nuqs/internal/redteam"
 	"github.com/nuqs-org/nuqs/internal/remediate"
+	"github.com/nuqs-org/nuqs/internal/webscan"
 )
 
 func (s *Server) registerTools() {
@@ -310,20 +311,58 @@ func (s *Server) registerReadTools() {
 	s.register(toolDef{
 		ReadOnly: true,
 		Tool: Tool{
-			Name:        "read.get_approval",
-			Description: "Poll the current status (pending, approved, denied, executed) of a human approval request.",
+			Name:        "read.list_web_targets",
+			Description: "List web servers (HTTP/HTTPS URLs, hosts, and ports) discovered in a saved scan that can be tested with web app scan tools.",
 			InputSchema: objSchema(map[string]any{
-				"approval_id": strProp("Approval ID returned by a gated tool call."),
-			}, "approval_id"),
+				"scan_id": intProp("Saved scan ID."),
+			}, "scan_id"),
 		},
 		Handle: func(_ context.Context, raw json.RawMessage) (any, error) {
 			var p struct {
-				ApprovalID string `json:"approval_id"`
+				ScanID int64 `json:"scan_id"`
 			}
 			if err := json.Unmarshal(raw, &p); err != nil {
 				return nil, err
 			}
-			s.auditRead("read.get_approval", p.ApprovalID, map[string]any{"approval_id": p.ApprovalID})
+			s.auditRead("read.list_web_targets", fmt.Sprintf("scan:%d", p.ScanID), map[string]any{"scan_id": p.ScanID})
+			r, err := s.store.Run(p.ScanID)
+			if err != nil {
+				return nil, err
+			}
+			var targets []webscan.Target
+			if r.Report != nil {
+				targets = webscan.Targets(r.Report.Hosts, r.Targets)
+			}
+			return map[string]any{"scan_id": r.ID, "targets": targets, "count": len(targets)}, nil
+		},
+	})
+
+	s.register(toolDef{
+		ReadOnly: true,
+		Tool: Tool{
+			Name:        "read.get_approval",
+			Description: "Check (or block waiting for) the decision (pending, approved, denied, executed) of a human approval request.",
+			InputSchema: objSchema(map[string]any{
+				"approval_id": strProp("Approval ID returned by a gated tool call."),
+				"wait":        boolProp("When true, block until a human approves or denies the request (or timeout)."),
+			}, "approval_id"),
+		},
+		Handle: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var p struct {
+				ApprovalID string `json:"approval_id"`
+				Wait       bool   `json:"wait"`
+			}
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, err
+			}
+			s.auditRead("read.get_approval", p.ApprovalID, map[string]any{"approval_id": p.ApprovalID, "wait": p.Wait})
+			if p.Wait {
+				ap, err := s.approve.WaitForApproval(ctx, p.ApprovalID, s.approve.Policy.ApprovalWaitTimeout)
+				if err != nil && ctx.Err() != nil {
+					return nil, err
+				}
+				return ap, nil
+			}
 			return s.approve.GetApproval(p.ApprovalID)
 		},
 	})
@@ -388,12 +427,12 @@ func (s *Server) registerRedteamTools() {
 				"approval_id": strProp("Optional approved plan approval ID."),
 			}, "scan_id", "steps"),
 		},
-		Handle: func(_ context.Context, raw json.RawMessage) (any, error) {
+		Handle: func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var req redteam.PlanRequest
 			if err := json.Unmarshal(raw, &req); err != nil {
 				return nil, err
 			}
-			return s.redteam.SubmitPlan(req)
+			return s.redteam.SubmitPlanContext(ctx, req)
 		},
 	})
 
@@ -509,6 +548,28 @@ func (s *Server) registerRedteamTools() {
 				return nil, err
 			}
 			return map[string]any{"stopped": true, "attempt_id": p.AttemptID}, nil
+		},
+	})
+
+	s.register(toolDef{
+		ReadOnly: false,
+		Tool: Tool{
+			Name:        "redteam.run_web_tests",
+			Description: "Run Nuqs web app tests (Nuclei safe templates; optionally Katana+Nuclei DAST fuzzing and/or OWASP ZAP active scan) against web servers discovered in a saved scan. Fuzz and ZAP are classified as destructive and require --allow-destructive plus human approval.",
+			InputSchema: objSchema(map[string]any{
+				"scan_id":     intProp("Saved scan ID."),
+				"target":      strProp("Optional host, host:port, or URL from the scan to restrict testing to (omit to test all discovered web servers in the scan)."),
+				"fuzz":        boolProp("Crawl with Katana and fuzz discovered links with Nuclei DAST templates (destructive; requires approval)."),
+				"zap":         boolProp("Run OWASP ZAP crawl and active scan in Docker (destructive; requires approval)."),
+				"approval_id": strProp("Optional single-use human approval ID."),
+			}, "scan_id"),
+		},
+		Handle: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var req redteam.WebTestsRequest
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			return s.redteam.RunWebTests(ctx, req)
 		},
 	})
 

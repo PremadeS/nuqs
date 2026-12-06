@@ -4,6 +4,9 @@
 package web
 
 import (
+	"bufio"
+	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -130,4 +133,58 @@ func TestApprovalsAndVerificationPages(t *testing.T) {
 			t.Fatalf("GET %s = %d, expected %q", tc.path, w.Code, tc.want)
 		}
 	}
+
+	// Partial endpoint renders live approvals body.
+	partW := httptest.NewRecorder()
+	h.ServeHTTP(partW, httptest.NewRequest(http.MethodGet, "/partials/approvals", nil))
+	if partW.Code != http.StatusOK || !strings.Contains(partW.Body.String(), `id="approvalsBody"`) {
+		t.Fatalf("GET /partials/approvals = %d, missing approvalsBody", partW.Code)
+	}
+
+	// SSE endpoint streams initial count and pushes updates immediately when a new approval arrives.
+	sseCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pr, pw := io.Pipe()
+	sw := &approvalSSEWriter{header: http.Header{}, pw: pw}
+	done := make(chan struct{})
+	go func() {
+		h.ServeHTTP(sw, httptest.NewRequest(http.MethodGet, "/approvals/events", nil).WithContext(sseCtx))
+		_ = pw.Close()
+		close(done)
+	}()
+
+	reader := bufio.NewReader(pr)
+	ev1, err := reader.ReadString('\n')
+	data1, _ := reader.ReadString('\n')
+	_, _ = reader.ReadString('\n')
+	if err != nil || !strings.HasPrefix(ev1, "event: approvals") || !strings.Contains(data1, `"pending":0`) {
+		t.Fatalf("unexpected initial SSE: %q %q (%v)", ev1, data1, err)
+	}
+
+	// Create a new pending approval; SSE should emit pending:1 right away.
+	if _, err := ap.Authorize(approve.Request{
+		ScanID:       run.ID,
+		Action:       "redteam.run_step",
+		Target:       "10.0.0.5:6379",
+		DeclaredTier: model.TierDestructive,
+	}); err != nil {
+		t.Fatalf("Authorize: %v", err)
+	}
+	ev2, err := reader.ReadString('\n')
+	data2, _ := reader.ReadString('\n')
+	if err != nil || !strings.HasPrefix(ev2, "event: approvals") || !strings.Contains(data2, `"pending":1`) {
+		t.Fatalf("unexpected updated SSE: %q %q (%v)", ev2, data2, err)
+	}
+	cancel()
+	<-done
 }
+
+type approvalSSEWriter struct {
+	header http.Header
+	pw     *io.PipeWriter
+}
+
+func (w *approvalSSEWriter) Header() http.Header         { return w.header }
+func (w *approvalSSEWriter) Write(p []byte) (int, error) { return w.pw.Write(p) }
+func (w *approvalSSEWriter) WriteHeader(int)             {}
+func (w *approvalSSEWriter) Flush()                      {}

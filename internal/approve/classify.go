@@ -37,6 +37,12 @@ func Classify(action string, args map[string]any) model.ActionTier {
 		if b, ok := args["destructive"].(bool); ok && b {
 			tier = model.StricterTier(tier, model.TierDestructive)
 		}
+		if b, ok := args["fuzz"].(bool); ok && b {
+			tier = model.StricterTier(tier, model.TierDestructive)
+		}
+		if b, ok := args["zap"].(bool); ok && b {
+			tier = model.StricterTier(tier, model.TierDestructive)
+		}
 		if rawMode, ok := args["mode"].(string); ok {
 			m := strings.ToLower(strings.TrimSpace(rawMode))
 			if m == "rf" || m == "deauth" || m == "sustained" {
@@ -58,6 +64,7 @@ func classifyName(a string) model.ActionTier {
 		"read.list_findings",
 		"read.get_finding",
 		"read.list_wifi_aps",
+		"read.list_web_targets",
 		"read.get_approval",
 		"read.list_audit",
 		"redteam.list_techniques",
@@ -69,6 +76,7 @@ func classifyName(a string) model.ActionTier {
 	case "redteam.submit_plan",
 		"redteam.verify_finding",
 		"redteam.record_verdict",
+		"redteam.run_web_tests",
 		"remediate.verify_fix",
 		"demo.gated_ping":
 		return model.TierActiveNonDestructive

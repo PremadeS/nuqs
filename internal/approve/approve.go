@@ -3,12 +3,14 @@
 package approve
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nuqs-org/nuqs/internal/model"
@@ -30,6 +32,9 @@ type Policy struct {
 	RequireApprovalForActive bool
 	// Platform overrides runtime.GOOS for testing OS-specific RF checks.
 	Platform string
+	// ApprovalWaitTimeout makes AuthorizeContext block waiting for a human
+	// approve/deny decision before returning. Zero disables blocking.
+	ApprovalWaitTimeout time.Duration
 }
 
 // Request describes one action an agent or caller wants to execute.
@@ -63,14 +68,53 @@ type Decision struct {
 
 // Service enforces tiers, scope checks, human approvals, and append-only auditing.
 type Service struct {
-	Store  *store.Store
-	Policy Policy
-	Now    func() time.Time
+	Store        *store.Store
+	Policy       Policy
+	Now          func() time.Time
+	PollInterval time.Duration
+
+	mu      sync.Mutex
+	waiters map[chan struct{}]struct{}
 }
 
 // New creates a Service backed by st with the provided Policy.
 func New(st *store.Store, policy Policy) *Service {
 	return &Service{Store: st, Policy: policy}
+}
+
+func (s *Service) pollInterval() time.Duration {
+	if s.PollInterval > 0 {
+		return s.PollInterval
+	}
+	return 250 * time.Millisecond
+}
+
+// Subscribe returns a channel that is signalled whenever an approval is created
+// or decided in-process, along with an unsubscribe function.
+func (s *Service) Subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	s.mu.Lock()
+	if s.waiters == nil {
+		s.waiters = map[chan struct{}]struct{}{}
+	}
+	s.waiters[ch] = struct{}{}
+	s.mu.Unlock()
+	return ch, func() {
+		s.mu.Lock()
+		delete(s.waiters, ch)
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) notify() {
+	s.mu.Lock()
+	for ch := range s.waiters {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	s.mu.Unlock()
 }
 
 func (s *Service) now() time.Time {
@@ -91,6 +135,13 @@ func (s *Service) platform() string {
 // req. Every decision—allowed, pending, or refused—is written to the
 // append-only audit log.
 func (s *Service) Authorize(req Request) (Decision, error) {
+	return s.AuthorizeContext(context.Background(), req)
+}
+
+// AuthorizeContext evaluates req like Authorize, and when Policy.ApprovalWaitTimeout
+// is positive and human approval is pending, blocks until the operator approves
+// or denies the request (or ctx / timeout expires).
+func (s *Service) AuthorizeContext(ctx context.Context, req Request) (Decision, error) {
 	actor := req.RequestedBy
 	if actor == "" {
 		actor = "mcp-agent"
@@ -204,6 +255,9 @@ func (s *Service) Authorize(req Request) (Decision, error) {
 			dec.Pending = true
 			dec.Approval = &ap
 			s.audit(actor, req.Action, req.Target, argsJSON, declared, effective, ap.ID, scopeOK, "pending", "awaiting human decision")
+			if s.Policy.ApprovalWaitTimeout > 0 {
+				return s.awaitAndConsume(ctx, dec, ap, actor, req.Action, req.Target, argsJSON, declared, effective, scopeOK)
+			}
 			return dec, nil
 		case model.ApprovalApproved:
 			if err := s.Store.MarkApprovalExecuted(ap.ID); err != nil {
@@ -246,10 +300,99 @@ func (s *Service) Authorize(req Request) (Decision, error) {
 	if err := s.Store.CreateApproval(ap); err != nil {
 		return dec, err
 	}
+	s.notify()
 	dec.Pending = true
 	dec.Approval = &ap
 	s.audit(actor, req.Action, req.Target, argsJSON, declared, effective, ap.ID, scopeOK, "pending", "created pending approval")
+	if s.Policy.ApprovalWaitTimeout > 0 {
+		return s.awaitAndConsume(ctx, dec, ap, actor, req.Action, req.Target, argsJSON, declared, effective, scopeOK)
+	}
 	return dec, nil
+}
+
+// WaitForApproval blocks until the approval with id leaves pending status,
+// or until timeout or ctx expires.
+func (s *Service) WaitForApproval(ctx context.Context, id string, timeout time.Duration) (model.Approval, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	waitCtx := ctx
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		waitCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	ch, unsub := s.Subscribe()
+	defer unsub()
+
+	ticker := time.NewTicker(s.pollInterval())
+	defer ticker.Stop()
+
+	for {
+		cur, err := s.Store.GetApproval(id)
+		if err != nil {
+			return model.Approval{}, err
+		}
+		if cur.Status != model.ApprovalPending {
+			return cur, nil
+		}
+		select {
+		case <-waitCtx.Done():
+			return cur, waitCtx.Err()
+		case <-ch:
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Service) awaitAndConsume(
+	ctx context.Context,
+	dec Decision,
+	ap model.Approval,
+	actor, action, target, argsJSON string,
+	declared, effective model.ActionTier,
+	scopeOK bool,
+) (Decision, error) {
+	cur, err := s.WaitForApproval(ctx, ap.ID, s.Policy.ApprovalWaitTimeout)
+	if err != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return dec, ctx.Err()
+		}
+		// Approval wait timeout expired while still pending; return pending decision.
+		return dec, nil
+	}
+	switch cur.Status {
+	case model.ApprovalApproved:
+		if err := s.Store.MarkApprovalExecuted(cur.ID); err != nil {
+			s.audit(actor, action, target, argsJSON, declared, effective, cur.ID, scopeOK, "refused", err.Error())
+			return dec, err
+		}
+		cur.Status = model.ApprovalExecuted
+		dec.Pending = false
+		dec.Allowed = true
+		dec.Approval = &cur
+		s.audit(actor, action, target, argsJSON, declared, effective, cur.ID, scopeOK, "allowed", "human approval consumed")
+		return dec, nil
+	default:
+		dec.Pending = false
+		dec.Allowed = false
+		dec.Approval = &cur
+		detail := fmt.Sprintf("status is %s", cur.Status)
+		if cur.Status == model.ApprovalDenied {
+			by := cur.DecidedBy
+			if by == "" {
+				by = "operator"
+			}
+			if cur.Reason != "" {
+				detail = fmt.Sprintf("denied by %s: %s", by, cur.Reason)
+			} else {
+				detail = fmt.Sprintf("denied by %s", by)
+			}
+		}
+		s.audit(actor, action, target, argsJSON, declared, effective, cur.ID, scopeOK, "denied", detail)
+		return dec, fmt.Errorf("%w: %s", ErrApprovalNotApproved, detail)
+	}
 }
 
 // Decide approves or denies a pending approval on behalf of a human operator
@@ -268,6 +411,7 @@ func (s *Service) Decide(id, decidedBy string, approve bool, reason string) (mod
 	if err != nil {
 		return model.Approval{}, err
 	}
+	s.notify()
 	s.audit(decidedBy, ap.Action, ap.Target, ap.Args, ap.DeclaredTier, ap.EffectiveTier, ap.ID, true, outcome, reason)
 	return ap, nil
 }

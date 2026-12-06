@@ -1,81 +1,13 @@
 <!-- Human-in-the-loop approvals queue and append-only MCP audit log. -->
 {{define "content"}}{{with .Data}}
-<section class="page">
+<section class="page approvalsPage">
   <div class="pageHead">
-    <h1>Approvals</h1>
+    <div class="approvalTitleRow">
+      <h1>Approvals</h1>
+      <span id="approvalsTitleBadge" class="badge high"{{if not .Pending}} hidden{{end}}>{{len .Pending}} pending</span>
+    </div>
     <p>Every gated MCP action waits here until a human approves or denies it. Go classifies every step independently and logs every call to an append-only audit log.</p>
   </div>
-
-  <h2 class="groupTitle">Pending review ({{len .Pending}})</h2>
-  {{if .Pending}}
-  <div class="fixCards">
-    {{range .Pending}}
-    <article class="card">
-      <div class="tlHead">
-        <div>
-          <h3><span class="badge {{if eq .EffectiveTier "sustained_rf"}}critical{{else if eq .EffectiveTier "destructive"}}high{{else}}medium{{end}}">{{.EffectiveTier}}</span> <span class="mono">{{.Action}}</span></h3>
-          <p class="small subtle">ID <span class="mono">{{.ID}}</span>{{if .ScanID}} · <a href="/scans/{{.ScanID}}">Scan {{.ScanID}}</a>{{end}}{{if .FindingID}} · Finding <span class="mono">{{.FindingID}}</span>{{end}} · Requested {{clock .CreatedAt}}</p>
-        </div>
-        <span class="statusPill running">pending</span>
-      </div>
-      <dl class="wifiFacts">
-        <div><dt>Target</dt><dd class="mono">{{if .Target}}{{.Target}}{{else}}—{{end}}</dd></div>
-        <div><dt>Model declared</dt><dd class="mono">{{.DeclaredTier}}</dd></div>
-        <div><dt>Go classified</dt><dd class="mono">{{.ClassifiedTier}}</dd></div>
-        <div><dt>Reversibility</dt><dd>{{.Reversibility}}</dd></div>
-      </dl>
-      {{if and .Args (ne .Args "{}")}}<p class="small mono subtle">Args: {{.Args}}</p>{{end}}
-      <div class="dialogActions" style="justify-content:flex-start;margin-top:12px">
-        <form method="POST" action="/approvals/{{.ID}}/approve" style="display:flex;gap:8px;align-items:center">
-          <input type="text" name="reason" placeholder="Optional approval note" aria-label="Approval reason">
-          <button type="submit" class="primary">Approve</button>
-        </form>
-        <form method="POST" action="/approvals/{{.ID}}/deny" style="display:flex;gap:8px;align-items:center">
-          <input type="text" name="reason" placeholder="Reason to deny" aria-label="Denial reason">
-          <button type="submit" class="dangerButton">Deny</button>
-        </form>
-      </div>
-    </article>
-    {{end}}
-  </div>
-  {{else}}
-  <div class="tableCard"><p class="emptyRow">No pending approvals. Gated MCP requests will appear here for review.</p></div>
-  {{end}}
-
-  <h2 class="groupTitle">Recent decisions</h2>
-  <div class="tableCard">
-    {{if .Recent}}
-    <table class="list">
-      <thead><tr><th>ID</th><th>Action</th><th>Target</th><th>Tier</th><th>Status</th><th>Decision</th></tr></thead>
-      <tbody>{{range .Recent}}<tr>
-        <td class="mono small">{{.ID}}</td>
-        <td class="mono">{{.Action}}</td>
-        <td class="mono">{{if .Target}}{{.Target}}{{else}}—{{end}}</td>
-        <td><span class="badge {{if eq .EffectiveTier "sustained_rf"}}critical{{else if eq .EffectiveTier "destructive"}}high{{else}}info{{end}}">{{.EffectiveTier}}</span></td>
-        <td><span class="badge {{if eq .Status "approved"}}low{{else if eq .Status "executed"}}low{{else if eq .Status "denied"}}critical{{else}}info{{end}}">{{.Status}}</span></td>
-        <td class="small">{{if .DecidedBy}}{{.DecidedBy}}{{if .Reason}} · {{.Reason}}{{end}}{{else}}—{{end}}</td>
-      </tr>{{end}}</tbody>
-    </table>
-    {{else}}<p class="emptyRow">No approval history yet.</p>{{end}}
-  </div>
-
-  <h2 class="groupTitle">Append-only audit log (latest {{len .Audit}})</h2>
-  <div class="tableCard">
-    {{if .Audit}}
-    <table class="list">
-      <thead><tr><th>Time</th><th>Actor</th><th>Tool</th><th>Target</th><th>Tier</th><th>Scope</th><th>Outcome</th><th class="wide">Detail</th></tr></thead>
-      <tbody>{{range .Audit}}<tr>
-        <td class="mono small">{{clock .Timestamp}}</td>
-        <td class="small">{{.Actor}}</td>
-        <td class="mono small">{{.Tool}}</td>
-        <td class="mono small">{{if .Target}}{{.Target}}{{else}}—{{end}}</td>
-        <td class="mono small">{{.EffectiveTier}}</td>
-        <td>{{if .ScopeOK}}ok{{else}}<span class="badge critical">blocked</span>{{end}}</td>
-        <td><span class="badge {{if eq .Outcome "refused"}}critical{{else if eq .Outcome "denied"}}critical{{else if eq .Outcome "pending"}}medium{{else}}info{{end}}">{{.Outcome}}</span></td>
-        <td class="small">{{.Detail}}</td>
-      </tr>{{end}}</tbody>
-    </table>
-    {{else}}<p class="emptyRow">No audit entries recorded yet.</p>{{end}}
-  </div>
+  {{template "approvals_body.html" .}}
 </section>
 {{end}}{{end}}

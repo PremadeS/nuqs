@@ -626,7 +626,7 @@ async function navigateTo(rawUrl, push) {
     const newMain = doc.getElementById("main");
     if (!newSheet || !newTop || !newMain) { location.href = url.href; return; }
 
-    document.title = doc.title;
+    document.title = formatPageTitle(doc.title, currentPendingApprovals);
     topEl.replaceWith(document.importNode(newTop, true));
     mainEl.replaceWith(document.importNode(newMain, true));
 
@@ -660,6 +660,79 @@ if (document.querySelector(".workspaceSheet")) {
   window.addEventListener("popstate", () => {
     navigateTo(location.href, false);
   });
+}
+
+// --- Live approvals notifier (sidebar badge, title count, and Approvals tab content) ---
+let currentPendingApprovals = Number(byId("approvalsBadge")?.textContent?.trim() || "0") || 0;
+let lastApprovalsSig = null;
+let deferredApprovalsRefresh = false;
+
+function stripTitleCount(title) {
+  return String(title || "").replace(/^\(\d+\)\s+/, "");
+}
+function formatPageTitle(baseTitle, pending) {
+  const clean = stripTitleCount(baseTitle);
+  return pending > 0 ? `(${pending}) ${clean}` : clean;
+}
+function updateApprovalNotifiers(pending) {
+  currentPendingApprovals = pending;
+  const navBadge = byId("approvalsBadge");
+  if (navBadge) {
+    navBadge.textContent = String(pending);
+    navBadge.hidden = pending <= 0;
+    navBadge.setAttribute("aria-label", `${pending} pending approvals`);
+  }
+  const titleBadge = byId("approvalsTitleBadge");
+  if (titleBadge) {
+    titleBadge.textContent = `${pending} pending`;
+    titleBadge.hidden = pending <= 0;
+  }
+  document.title = formatPageTitle(document.title, pending);
+}
+async function refreshApprovalsBody() {
+  const body = byId("approvalsBody");
+  if (!body) return;
+  const active = document.activeElement;
+  if (active && body.contains(active) && active.matches("input,textarea")) {
+    deferredApprovalsRefresh = true;
+    return;
+  }
+  deferredApprovalsRefresh = false;
+  try {
+    const res = await fetch("/partials/approvals", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const html = await res.text();
+    const current = byId("approvalsBody");
+    if (!current) return;
+    const wrap = document.createElement("div");
+    wrap.innerHTML = html;
+    const next = wrap.firstElementChild;
+    if (next) current.replaceWith(next);
+  } catch { /* ignore transient network errors; SSE will retry */ }
+}
+
+if (document.querySelector(".workspaceSheet")) {
+  updateApprovalNotifiers(currentPendingApprovals);
+  document.addEventListener("focusout", () => {
+    if (deferredApprovalsRefresh) {
+      setTimeout(() => {
+        if (deferredApprovalsRefresh) refreshApprovalsBody();
+      }, 0);
+    }
+  });
+  if (typeof EventSource !== "undefined") {
+    const approvalStream = new EventSource("/approvals/events");
+    approvalStream.addEventListener("approvals", event => {
+      let data;
+      try { data = JSON.parse(event.data); } catch { return; }
+      const pending = Number(data.pending || 0);
+      updateApprovalNotifiers(pending);
+      if (lastApprovalsSig !== null && data.sig !== lastApprovalsSig) {
+        refreshApprovalsBody();
+      }
+      lastApprovalsSig = data.sig;
+    });
+  }
 }
 
 initPage();

@@ -371,3 +371,76 @@ func (s *syncPipeWriter) Header() http.Header         { return s.header }
 func (s *syncPipeWriter) Write(p []byte) (int, error) { return s.pw.Write(p) }
 func (s *syncPipeWriter) WriteHeader(int)             {}
 func (s *syncPipeWriter) Flush()                      {}
+
+type fakeWebRunner struct {
+	nucleiJSONL string
+}
+
+func (f fakeWebRunner) LookPath(name string) (string, error) { return "/usr/bin/" + name, nil }
+
+func (f fakeWebRunner) Run(_ context.Context, name string, _ []string, _ io.Reader, stdout io.Writer) error {
+	if name == "nuclei" && stdout != nil {
+		_, _ = io.WriteString(stdout, f.nucleiJSONL)
+	}
+	return nil
+}
+
+func TestMCPWebScanTools(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	run := &store.Run{
+		Name:     "Web lab",
+		Kind:     "web",
+		Targets:  []string{"10.0.0.5"},
+		Status:   store.Completed,
+		Started:  time.Now().UTC(),
+		Finished: time.Now().UTC(),
+		Report: &engine.Report{
+			Hosts: []model.Host{
+				{
+					Address: "10.0.0.5",
+					Services: []model.Service{
+						{Port: 8080, Protocol: "tcp", Name: "http"},
+					},
+				},
+			},
+		},
+	}
+	if err := st.Save(run); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	nucleiLine := `{"template-id":"git-config","info":{"name":"Exposed Git Config","severity":"medium","description":"Git config exposed"},"matched-at":"http://10.0.0.5:8080/.git/config"}` + "\n"
+	ap := approve.New(st, approve.Policy{AllowDestructive: false})
+	rt := redteam.New(st, ap, func() []check.Check { return nil })
+	rt.WebRunner = fakeWebRunner{nucleiJSONL: nucleiLine}
+	srv := New(Config{Version: "test", Store: st, Approve: ap, Redteam: rt})
+
+	// 1. read.list_web_targets discovers the saved HTTP server.
+	res := callTool(t, srv, "read.list_web_targets", map[string]any{"scan_id": run.ID})
+	if res.IsError || !strings.Contains(res.Content[0].Text, "http://10.0.0.5:8080") {
+		t.Fatalf("read.list_web_targets unexpected: %+v", res)
+	}
+
+	// 2. redteam.run_web_tests (safe Nuclei only) succeeds and returns the finding.
+	res = callTool(t, srv, "redteam.run_web_tests", map[string]any{"scan_id": run.ID})
+	if res.IsError || !strings.Contains(res.Content[0].Text, "Exposed Git Config") {
+		t.Fatalf("redteam.run_web_tests safe failed: %+v", res)
+	}
+
+	// 3. redteam.run_web_tests with fuzz=true is refused when AllowDestructive=false.
+	res = callTool(t, srv, "redteam.run_web_tests", map[string]any{"scan_id": run.ID, "fuzz": true})
+	if !res.IsError {
+		t.Fatalf("expected fuzz=true to be refused without --allow-destructive, got %+v", res)
+	}
+
+	// 4. Out-of-scope target is refused.
+	res = callTool(t, srv, "redteam.run_web_tests", map[string]any{"scan_id": run.ID, "target": "http://192.168.99.99"})
+	if !res.IsError {
+		t.Fatalf("expected out-of-scope target to be refused, got %+v", res)
+	}
+}

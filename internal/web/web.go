@@ -100,7 +100,7 @@ func New(svc *tools.Service, scans *tools.Scans, addr string) (*Handler, error) 
 			return template.URL(path + "?" + p.Link(page)) //nolint:gosec // built by url.Values.Encode
 		},
 	}
-	base, err := template.New("").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/parts.html", "templates/checks_library.html", "templates/cves_list.html", "templates/data_feeds.html")
+	base, err := template.New("").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/parts.html", "templates/checks_library.html", "templates/cves_list.html", "templates/data_feeds.html", "templates/approvals_body.html")
 	if err != nil {
 		return nil, fmt.Errorf("web: parse templates: %w", err)
 	}
@@ -177,6 +177,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /scans/{id}/hosts/{host}", h.hostPage)
 	mux.HandleFunc("GET /scans/{id}/vulns/{check}", h.findingPage)
 	mux.HandleFunc("GET /approvals", h.approvalsPage)
+	mux.HandleFunc("GET /partials/approvals", h.approvalsPartial)
+	mux.HandleFunc("GET /approvals/events", h.approvalsEvents)
 	mux.HandleFunc("POST /approvals/{id}/approve", h.approveDecisionPost(true))
 	mux.HandleFunc("POST /approvals/{id}/deny", h.approveDecisionPost(false))
 	mux.HandleFunc("GET /assets", h.assetsPage)

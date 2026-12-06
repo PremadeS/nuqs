@@ -4,7 +4,9 @@
 package approve
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -246,5 +248,79 @@ func TestAuthorizeEndToEndHumanGateAndAudit(t *testing.T) {
 	}
 	if defaultReversibility(model.TierRead) == "" || defaultReversibility(model.TierActiveNonDestructive) == "" || defaultReversibility(model.TierSustainedRF) == "" {
 		t.Error("expected non-empty reversibility descriptions")
+	}
+}
+
+func TestAuthorizeContextBlocksUntilDecided(t *testing.T) {
+	st, netID, _ := setupTestEnv(t)
+	svc := New(st, Policy{AllowDestructive: true, ApprovalWaitTimeout: 5 * time.Second})
+	svc.PollInterval = 10 * time.Millisecond
+
+	// 1. Blocks until approved, then consumes approval and returns Allowed=true.
+	type res struct {
+		dec Decision
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		dec, err := svc.AuthorizeContext(context.Background(), Request{
+			ScanID: netID,
+			Action: "redteam.run_step",
+			Target: "10.0.0.5:6379",
+		})
+		ch <- res{dec, err}
+	}()
+
+	var pendingID string
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		list, _ := svc.ListApprovals(model.ApprovalPending, 10)
+		if len(list) == 1 {
+			pendingID = list[0].ID
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pendingID == "" {
+		t.Fatal("timed out waiting for pending approval to be created")
+	}
+	if _, err := svc.Decide(pendingID, "alice", true, "approved for lab"); err != nil {
+		t.Fatalf("Decide approve: %v", err)
+	}
+	got := <-ch
+	if got.err != nil || !got.dec.Allowed || got.dec.Pending {
+		t.Fatalf("expected allowed after approve, got dec=%+v err=%v", got.dec, got.err)
+	}
+
+	// 2. Blocks until denied, then returns ErrApprovalNotApproved with operator reason.
+	ch2 := make(chan res, 1)
+	go func() {
+		dec, err := svc.AuthorizeContext(context.Background(), Request{
+			ScanID: netID,
+			Action: "redteam.run_step",
+			Target: "10.0.0.5:6379",
+		})
+		ch2 <- res{dec, err}
+	}()
+
+	var pendingID2 string
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		list, _ := svc.ListApprovals(model.ApprovalPending, 10)
+		if len(list) == 1 {
+			pendingID2 = list[0].ID
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pendingID2 == "" {
+		t.Fatal("timed out waiting for second pending approval")
+	}
+	if _, err := svc.Decide(pendingID2, "bob", false, "too risky right now"); err != nil {
+		t.Fatalf("Decide deny: %v", err)
+	}
+	got2 := <-ch2
+	if !errors.Is(got2.err, ErrApprovalNotApproved) || !strings.Contains(got2.err.Error(), "too risky right now") {
+		t.Fatalf("expected ErrApprovalNotApproved with reason, got dec=%+v err=%v", got2.dec, got2.err)
 	}
 }

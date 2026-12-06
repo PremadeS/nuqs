@@ -208,7 +208,7 @@ func (s *Service) ApplyPlan(ctx context.Context, req ApplyRequest) (ApplyOutcome
 		}
 	}
 
-	dec, err := s.Approve.Authorize(approve.Request{
+	dec, err := s.Approve.AuthorizeContext(ctx, approve.Request{
 		ScanID:        plan.ScanID,
 		FindingID:     plan.FindingID,
 		PlanID:        plan.ID,
@@ -335,7 +335,7 @@ func (s *Service) VerifyFix(ctx context.Context, req VerifyRequest) (VerifyOutco
 		return VerifyOutcome{Plan: plan}, ErrTargetNotFound
 	}
 
-	dec, err := s.Approve.Authorize(approve.Request{
+	dec, err := s.Approve.AuthorizeContext(ctx, approve.Request{
 		ScanID:        plan.ScanID,
 		FindingID:     plan.FindingID,
 		PlanID:        plan.ID,
