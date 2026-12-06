@@ -547,6 +547,10 @@ func noticeText(code string) string {
 		return "Role updated."
 	case "user-removed":
 		return "Account removed."
+	case "approval-approved":
+		return "Action approved and recorded in the audit log."
+	case "approval-denied":
+		return "Action denied and recorded in the audit log."
 	default:
 		return ""
 	}

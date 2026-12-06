@@ -26,12 +26,14 @@ import (
 	"time"
 
 	"github.com/nuqs-org/nuqs/internal/advisory"
+	"github.com/nuqs-org/nuqs/internal/approve"
 	"github.com/nuqs-org/nuqs/internal/auth"
 	"github.com/nuqs-org/nuqs/internal/check"
 	"github.com/nuqs-org/nuqs/internal/diff"
 	"github.com/nuqs-org/nuqs/internal/engine"
 	"github.com/nuqs-org/nuqs/internal/model"
 	"github.com/nuqs-org/nuqs/internal/output"
+	"github.com/nuqs-org/nuqs/internal/store"
 	"github.com/nuqs-org/nuqs/internal/tools"
 )
 
@@ -43,7 +45,7 @@ var severityLevels = []string{"critical", "high", "medium", "low", "info"}
 const cspPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
 
 // pages are the full workspace pages, each filling the "content" block of layout.html.
-var pages = []string{"scans.html", "new.html", "settings.html", "scan.html", "host.html", "finding.html", "checks.html", "check.html", "cves.html", "data.html", "users.html", "assets.html", "asset.html"}
+var pages = []string{"scans.html", "new.html", "settings.html", "scan.html", "host.html", "finding.html", "checks.html", "check.html", "cves.html", "data.html", "users.html", "assets.html", "asset.html", "approvals.html", "verification.html"}
 
 // authPages are standalone screens rendered without workspace chrome.
 var authPages = []string{"setup.html", "login.html", "reset_password.html"}
@@ -57,6 +59,10 @@ type Handler struct {
 	Addr    string
 	// Auth enables accounts, sessions, RBAC and user management pages when non-nil.
 	Auth *auth.Service
+	// Approve powers the human-in-the-loop Approvals page and audit log view.
+	Approve *approve.Service
+	// Store backs verification reports and approvals when Approve is nil.
+	Store *store.Store
 	// HTTPS reports whether the server is listening over TLS.
 	HTTPS bool
 
@@ -165,8 +171,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /scans/new/{kind}", h.settingsPage)
 	mux.HandleFunc("GET /scans/{id}", h.scanPage)
 	mux.HandleFunc("GET /scans/{id}/report/print", h.printPage)
+	mux.HandleFunc("GET /scans/{id}/report/verification", h.verificationPage)
+	mux.HandleFunc("GET /scans/{id}/report/verification.html", h.verificationHTML)
+	mux.HandleFunc("GET /scans/{id}/report/verification.json", h.verificationJSON)
 	mux.HandleFunc("GET /scans/{id}/hosts/{host}", h.hostPage)
 	mux.HandleFunc("GET /scans/{id}/vulns/{check}", h.findingPage)
+	mux.HandleFunc("GET /approvals", h.approvalsPage)
+	mux.HandleFunc("POST /approvals/{id}/approve", h.approveDecisionPost(true))
+	mux.HandleFunc("POST /approvals/{id}/deny", h.approveDecisionPost(false))
 	mux.HandleFunc("GET /assets", h.assetsPage)
 	mux.HandleFunc("GET /assets/{address}", h.assetPage)
 	mux.HandleFunc("GET /checks", h.checksPage)
@@ -210,18 +222,19 @@ type crumb struct {
 
 // page is what layout.html needs, plus the page's own data in Data.
 type page struct {
-	Version      string // the static files version, for cache busting
-	Title        string
-	Nav          string // which sidebar item is selected: "scans", "checks" or "users"
-	Crumbs       []crumb
-	Status       tools.Status
-	User         *auth.Principal
-	IsAdmin      bool
-	FlashNotice  string
-	FlashError   string
-	AccountError string
-	ReturnTo     string
-	Data         any
+	Version          string // the static files version, for cache busting
+	Title            string
+	Nav              string // which sidebar item is selected: "scans", "checks", "approvals" or "users"
+	Crumbs           []crumb
+	Status           tools.Status
+	User             *auth.Principal
+	IsAdmin          bool
+	PendingApprovals int
+	FlashNotice      string
+	FlashError       string
+	AccountError     string
+	ReturnTo         string
+	Data             any
 }
 
 type checksLibrary struct {
@@ -263,6 +276,11 @@ func (h *Handler) renderStatus(w http.ResponseWriter, r *http.Request, status in
 	}
 	if p.FlashNotice == "" {
 		p.FlashNotice = noticeText(r.URL.Query().Get("notice"))
+	}
+	if ap := h.approvalService(); ap != nil {
+		if n, err := ap.PendingCount(); err == nil {
+			p.PendingApprovals = n
+		}
 	}
 	var buf bytes.Buffer
 	if err := h.pages[name].ExecuteTemplate(&buf, "layout", p); err != nil {
@@ -632,11 +650,12 @@ type hostRow struct {
 }
 
 type vulnRow struct {
-	CheckID  string
-	Title    string
-	Severity string
-	Hosts    int
-	KEV      bool // a CVE on CISA's known exploited list
+	CheckID        string
+	Title          string
+	Severity       string
+	Hosts          int
+	KEV            bool // a CVE on CISA's known exploited list
+	Exploitability model.VerdictKind
 }
 
 type findingFilters struct {
@@ -699,6 +718,9 @@ func groupFindings(findings []model.Finding, filters findingFilters) []vulnRow {
 			byCheck[f.CheckID] = row
 		}
 		row.KEV = row.KEV || f.KEV
+		if f.Exploitability != "" && (row.Exploitability == "" || f.Exploitability == model.VerdictConfirmed) {
+			row.Exploitability = f.Exploitability
+		}
 		key := checkHost{f.CheckID, f.Host}
 		if !seen[key] {
 			row.Hosts++

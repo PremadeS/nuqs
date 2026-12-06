@@ -154,6 +154,12 @@ type Finding struct {
 	EPSS float64 `json:"epss,omitempty"`
 	// Remediation groups findings that one action fixes, like "Upgrade OpenSSH".
 	Remediation string `json:"remediation,omitempty"`
+
+	// Exploitability is the verifier's real-world verdict (confirmed, blocked,
+	// exposed, false_positive, inconclusive) when verification has run.
+	Exploitability VerdictKind `json:"exploitability,omitempty"`
+	// ExploitabilityReason explains why the verifier reached that verdict.
+	ExploitabilityReason string `json:"exploitability_reason,omitempty"`
 }
 
 // PMF says whether a Wi-Fi access point protects its management frames

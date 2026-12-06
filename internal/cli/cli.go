@@ -22,6 +22,7 @@ import (
 	wifichecks "github.com/nuqs-org/nuqs/checks/wifi"
 	"github.com/nuqs-org/nuqs/internal/advisory"
 	"github.com/nuqs-org/nuqs/internal/api"
+	"github.com/nuqs-org/nuqs/internal/approve"
 	"github.com/nuqs-org/nuqs/internal/auth"
 	"github.com/nuqs-org/nuqs/internal/check"
 	"github.com/nuqs-org/nuqs/internal/diff"
@@ -52,6 +53,7 @@ const (
 // App holds what the CLI depends on.
 type App struct {
 	Version string
+	Stdin   io.Reader
 	Stdout  io.Writer
 	Stderr  io.Writer
 	// NewRunner returns the Nmap runner to use. The path comes from --nmap.
@@ -104,6 +106,8 @@ Usage:
   nuqs update [--status] [--use feeds]  download known CVEs (NVD, CISA KEV, EPSS, distro advisories) and check old scans again
   nuqs rematch                         check the newest saved scans against the CVE data again, no scanning
   nuqs serve [flags]                   start the web UI and JSON API server
+  nuqs mcp [flags]                     start the MCP server (stdio by default, or --http for HTTP+SSE)
+  nuqs approvals [list|approve|deny|audit]  review gated MCP approvals and the append-only audit log
   nuqs user reset-password <username>  issue a one-time password reset code
   nuqs checks                          list the built-in checks and how many CVEs we know
   nuqs version                         print the version
@@ -137,6 +141,10 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.rematch(args[1:])
 	case "serve":
 		return a.serve(ctx, args[1:])
+	case "mcp":
+		return a.mcpCmd(ctx, args[1:])
+	case "approvals":
+		return a.approvalsCmd(args[1:])
 	case "user":
 		return a.user(args[1:])
 	case "checks":
@@ -988,6 +996,8 @@ func (a *App) serve(ctx context.Context, args []string) int {
 		return ExitError
 	}
 	webHandler.Auth = authSvc
+	webHandler.Approve = approve.New(st, approve.Policy{})
+	webHandler.Store = st
 	webHandler.HTTPS = useTLS
 
 	apiHandler := api.New(svc, *addr)

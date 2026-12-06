@@ -350,9 +350,9 @@ func saveReport(tx *sql.Tx, id int64, rep *engine.Report) error {
 
 func insertFindings(tx *sql.Tx, id int64, findings []model.Finding) error {
 	for _, f := range findings {
-		if _, err := tx.Exec(`INSERT INTO findings (run_id, finding_id, check_id, title, severity, confidence, host, port, protocol, evidence, fix, kev, epss, remediation)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, f.ID, f.CheckID, f.Title, int(f.Severity), string(f.Confidence), f.Host, f.Port, f.Protocol, f.Evidence, f.Fix, f.KEV, f.EPSS, f.Remediation); err != nil {
+		if _, err := tx.Exec(`INSERT INTO findings (run_id, finding_id, check_id, title, severity, confidence, host, port, protocol, evidence, fix, kev, epss, remediation, exploitability, exploitability_reason)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, f.ID, f.CheckID, f.Title, int(f.Severity), string(f.Confidence), f.Host, f.Port, f.Protocol, f.Evidence, f.Fix, f.KEV, f.EPSS, f.Remediation, string(f.Exploitability), f.ExploitabilityReason); err != nil {
 			return err
 		}
 	}
@@ -470,13 +470,14 @@ func (s *Store) loadReport(id int64, rep *engine.Report) error {
 		return err
 	}
 	rep.Findings = []model.Finding{}
-	err = s.each(`SELECT finding_id, check_id, title, severity, confidence, host, port, protocol, evidence, fix, kev, epss, remediation FROM findings WHERE run_id = ? ORDER BY rowid`, id, func(rows *sql.Rows) error {
+	err = s.each(`SELECT finding_id, check_id, title, severity, confidence, host, port, protocol, evidence, fix, kev, epss, remediation, exploitability, exploitability_reason FROM findings WHERE run_id = ? ORDER BY rowid`, id, func(rows *sql.Rows) error {
 		var f model.Finding
-		var conf string
-		if err := rows.Scan(&f.ID, &f.CheckID, &f.Title, &f.Severity, &conf, &f.Host, &f.Port, &f.Protocol, &f.Evidence, &f.Fix, &f.KEV, &f.EPSS, &f.Remediation); err != nil {
+		var conf, expl string
+		if err := rows.Scan(&f.ID, &f.CheckID, &f.Title, &f.Severity, &conf, &f.Host, &f.Port, &f.Protocol, &f.Evidence, &f.Fix, &f.KEV, &f.EPSS, &f.Remediation, &expl, &f.ExploitabilityReason); err != nil {
 			return err
 		}
 		f.Confidence = model.Confidence(conf)
+		f.Exploitability = model.VerdictKind(expl)
 		rep.Findings = append(rep.Findings, f)
 		return nil
 	})
