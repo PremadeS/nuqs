@@ -43,6 +43,12 @@ func Classify(action string, args map[string]any) model.ActionTier {
 		if b, ok := args["zap"].(bool); ok && b {
 			tier = model.StricterTier(tier, model.TierDestructive)
 		}
+		if b, ok := args["web_fuzz"].(bool); ok && b {
+			tier = model.StricterTier(tier, model.TierDestructive)
+		}
+		if b, ok := args["web_zap"].(bool); ok && b {
+			tier = model.StricterTier(tier, model.TierDestructive)
+		}
 		if rawMode, ok := args["mode"].(string); ok {
 			m := strings.ToLower(strings.TrimSpace(rawMode))
 			if m == "rf" || m == "deauth" || m == "sustained" {

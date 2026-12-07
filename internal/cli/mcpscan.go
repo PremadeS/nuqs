@@ -33,6 +33,7 @@ func (a *App) newMCPScanner(st *store.Store) *mcpScanner {
 		Checks:     a.Checks,
 		WiFiChecks: a.WiFiChecks,
 		WiFiScan:   a.WiFiScan,
+		WebRunner:  a.WebRunner,
 		DataDir:    a.dataDir(),
 		Privileged: a.Privileged,
 	}
@@ -49,6 +50,9 @@ func (m *mcpScanner) Scan(ctx context.Context, p mcp.ScanParams) (mcp.ScanResult
 		Discovery: p.Discovery,
 		UDP:       p.UDP,
 		PingOnly:  p.PingOnly,
+		Web:       p.Web,
+		WebFuzz:   p.WebFuzz,
+		WebZAP:    p.WebZAP,
 		WiFi:      p.WiFi,
 		SSIDs:     p.SSIDs,
 	}

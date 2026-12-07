@@ -21,6 +21,9 @@ type ScanParams struct {
 	Discovery string `json:"discovery"`
 	UDP       bool   `json:"udp"`
 	PingOnly  bool   `json:"ping_only"`
+	Web       bool   `json:"web"`
+	WebFuzz   bool   `json:"web_fuzz"`
+	WebZAP    bool   `json:"web_zap"`
 	WiFi      bool   `json:"wifi"`
 	SSIDs     string `json:"ssids"`
 }
@@ -58,6 +61,9 @@ func (s *Server) registerScanTools() {
 				"discovery":   strProp("Optional host discovery: auto, icmp, arp, tcp, or off."),
 				"udp":         boolProp("Also scan the common UDP ports (needs root on the host)."),
 				"ping_only":   boolProp("Only find which hosts are up; don't scan their ports."),
+				"web":         boolProp("Also test discovered web servers with Nuclei's safe templates."),
+				"web_fuzz":    boolProp("Also crawl with Katana and fuzz links with Nuclei DAST templates (destructive; requires --allow-destructive)."),
+				"web_zap":     boolProp("Also run OWASP ZAP crawl and active scan in Docker (destructive; requires --allow-destructive)."),
 				"approval_id": strProp("Single-use approval ID returned after a human approves the target scope."),
 			}, "target"),
 		},
@@ -118,10 +124,10 @@ func (s *Server) runGatedScan(ctx context.Context, p ScanParams, approvalID stri
 		return nil, errors.New("target is required")
 	}
 
-	dec, err := s.approve.Authorize(approve.Request{
+	dec, err := s.approve.AuthorizeContext(ctx, approve.Request{
 		Action:        action,
 		Target:        target,
-		Args:          map[string]any{"target": target, "ports": p.Ports, "discovery": p.Discovery, "udp": p.UDP, "ping_only": p.PingOnly, "wifi": p.WiFi},
+		Args:          map[string]any{"target": target, "ports": p.Ports, "discovery": p.Discovery, "udp": p.UDP, "ping_only": p.PingOnly, "web": p.Web, "web_fuzz": p.WebFuzz, "web_zap": p.WebZAP, "wifi": p.WiFi},
 		DeclaredTier:  model.TierActiveNonDestructive,
 		Reversibility: "active scan: sends probes to the target (Wi-Fi scan listens only); makes no changes",
 		ForceApproval: true,
